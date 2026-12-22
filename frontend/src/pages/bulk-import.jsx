@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import PageHero from "../components/PageHero";
 import { IconCheck, IconAlertTriangle, IconDownload, IconX } from "../components/Icons";
@@ -51,6 +51,10 @@ export default function BulkImportPage() {
   const [result, setResult]           = useState(null);
   const [uploadError, setUploadError] = useState(null);
   const [parsedRows, setParsedRows]   = useState([]);
+
+  const [filterCode, setFilterCode]           = useState('');
+  const [focusedErrorIdx, setFocusedErrorIdx] = useState(-1);
+  const errorRowRefs = useRef([]);
 
   const abortRef    = useRef(null);
   const fileInputRef = useRef(null);
@@ -212,6 +216,8 @@ export default function BulkImportPage() {
     setUploadError(null);
     setProgress(0);
     setParsedRows([]);
+    setFilterCode('');
+    setFocusedErrorIdx(-1);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -220,6 +226,17 @@ export default function BulkImportPage() {
   const failedRows = result?.details?.filter((d) => d.status !== "created") ?? [];
   const hasErrors  = failedRows.length > 0;
   const canUpload  = file && !headerError && !sizeError && !uploading;
+
+  const errorCodes     = [...new Set(failedRows.map((d) => d.code).filter(Boolean))];
+  const filteredErrors = filterCode ? failedRows.filter((d) => d.code === filterCode) : failedRows;
+
+  // ── Focus management for keyboard navigation ────────────────────────────────
+
+  useEffect(() => {
+    if (focusedErrorIdx >= 0 && errorRowRefs.current[focusedErrorIdx]) {
+      errorRowRefs.current[focusedErrorIdx].focus();
+    }
+  }, [focusedErrorIdx]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -422,7 +439,7 @@ export default function BulkImportPage() {
               )}
 
               {result && hasErrors && !uploading && (
-                <button className="btn btn-ghost" onClick={handleDownloadErrors}>
+                <button className="btn btn-ghost" onClick={handleDownloadErrors} data-testid="download-errors-btn">
                   <IconDownload size={14} />
                   {" "}Download Error Report
                 </button>
@@ -449,10 +466,31 @@ export default function BulkImportPage() {
                 Failed Rows ({failedRows.length})
               </div>
             </div>
+            {errorCodes.length > 1 && (
+              <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--border, #e7e9f3)' }}>
+                <label htmlFor="error-code-filter" style={{ fontSize: '0.875rem', marginRight: '0.5rem', color: 'var(--text-muted)' }}>
+                  Filter by reason:
+                </label>
+                <select
+                  id="error-code-filter"
+                  data-testid="error-filter-select"
+                  aria-label="Filter by error code"
+                  value={filterCode}
+                  onChange={(e) => { setFilterCode(e.target.value); setFocusedErrorIdx(-1); }}
+                  style={{ fontSize: '0.875rem', padding: '0.25rem 0.5rem', borderRadius: 4, border: '1px solid var(--border, #e7e9f3)' }}
+                >
+                  <option value="">All ({failedRows.length})</option>
+                  {errorCodes.map((c) => (
+                    <option key={c} value={c}>{c} ({failedRows.filter((d) => d.code === c).length})</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div style={{ overflowX: "auto" }}>
               <table
                 className="data-table"
                 aria-label="Import error details"
+                data-testid="error-table"
               >
                 <thead>
                   <tr>
@@ -462,9 +500,28 @@ export default function BulkImportPage() {
                     <th scope="col">Code</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {failedRows.map((d, i) => (
-                    <tr key={i}>
+                <tbody
+                  role="grid"
+                  aria-label="Failed import rows"
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setFocusedErrorIdx((prev) => Math.min(prev + 1, filteredErrors.length - 1));
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setFocusedErrorIdx((prev) => Math.max(prev - 1, 0));
+                    }
+                  }}
+                >
+                  {filteredErrors.map((d, i) => (
+                    <tr
+                      key={i}
+                      data-testid="error-row"
+                      tabIndex={focusedErrorIdx === i ? 0 : -1}
+                      ref={(el) => { errorRowRefs.current[i] = el; }}
+                      onFocus={() => setFocusedErrorIdx(i)}
+                      style={{ outline: focusedErrorIdx === i ? '2px solid var(--grad-brand, #059669)' : undefined }}
+                    >
                       <td>{d.row}</td>
                       <td className="col-mono">{d.studentId || "—"}</td>
                       <td
