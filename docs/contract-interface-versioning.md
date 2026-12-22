@@ -206,3 +206,76 @@ discretion and documented in the issue.
 | `UNKNOWN_INTERFACE` | Interface ID not found in registry (client must upgrade) |
 | `INCOMPATIBLE_VERSION` | Major version mismatch detected before upgrade execution |
 | `INTERFACE_DEPRECATED` | Interface is deprecated; migration required before deadline |
+
+---
+
+## Registry Authoring Workflow
+
+`contracts/registry.json` is the canonical source of truth for every deployed
+contract version. All changes to this file are validated automatically in CI
+and during production deploys.
+
+### Adding a new entry
+
+1. Open `contracts/registry.json` and append a new JSON object to the array.
+   Every entry must contain exactly these six fields — no more, no fewer:
+
+   | Field | Type | Constraint | Example |
+   |---|---|---|---|
+   | `network` | string | `mainnet`, `testnet`, or `futurenet` | `"testnet"` |
+   | `contractId` | string | 56–72 characters (Stellar strkey `C…`) | `"CCBUS…"` |
+   | `wasmHash` | string | 64-character lowercase hex SHA-256 | `"e3b0c4…"` |
+   | `abiVersion` | string | Semantic version (`MAJOR.MINOR.PATCH`) | `"1.2.0"` |
+   | `deployedAt` | string | ISO 8601 date-time | `"2025-06-01T12:00:00.000Z"` |
+   | `active` | boolean | `true` or `false` | `true` |
+
+2. Obtain the `wasmHash` from the Soroban deployment output or by running
+   `sha256sum` on the compiled `.wasm` binary and ensuring the result is
+   lowercase hex.
+
+3. Set `active: false` on any entry for the same network that is being
+   superseded, and `active: true` on the new entry.
+
+4. Each `contractId` must be globally unique across the registry. The same
+   `(network, wasmHash)` pair on two different entries will trigger a warning
+   during validation.
+
+### Running validation locally
+
+```bash
+node scripts/validate-registry.js
+# or
+npm run validate:registry
+```
+
+A passing run prints:
+
+```
+✓ contracts/registry.json is valid — N entries passed all checks.
+```
+
+A failing run prints every error with the entry index and field name, then
+exits with code 1 so the shell can detect the failure.
+
+### CI gate
+
+The `registry-validation` job in `.github/workflows/ci.yml` runs
+`node scripts/validate-registry.js` on every push and pull request targeting
+`main`. A PR cannot be merged if this job fails.
+
+Additionally, `.github/workflows/deploy-production.yml` runs the validator
+as a preflight step before any deployment work begins, so a corrupt or
+incomplete registry can never reach production.
+
+### Common validation errors and how to fix them
+
+| Error message | Likely cause | Fix |
+|---|---|---|
+| `missing required field "wasmHash"` | Field name typo | Check spelling and case |
+| `"network" must be one of [mainnet, testnet, futurenet]` | Unsupported network string | Use one of the three allowed values |
+| `"contractId" must be 56–72 characters long` | Truncated or padded address | Copy the full strkey from the deployment output |
+| `"wasmHash" must be a 64-character lowercase hex string` | Uppercase hex or wrong length | Convert to lowercase; verify the hash is a full SHA-256 |
+| `"abiVersion" must be a semver string` | Missing patch segment or extra label | Use `MAJOR.MINOR.PATCH` with no pre-release suffix |
+| `"deployedAt" must be a valid ISO 8601 date-time` | Date-only string or invalid format | Use `new Date().toISOString()` to generate a compliant value |
+| `duplicate contractId` | Same address appears twice | Each deployment has a unique contract address; remove the duplicate |
+| `unexpected field` | Extra key in the object | Remove any field not in the six-field set |
